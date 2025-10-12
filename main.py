@@ -1,7 +1,7 @@
 """
-Tongue Detection Meme Display
+Tongue & Finger Detection Meme Display
 A MediaPipe + OpenCV application that detects when your tongue is out
-and displays different meme images accordingly.
+or when you touch your teeth with your finger, displaying different meme images accordingly.
 
 Author: Your Name
 Tutorial: See TUTORIAL.md for detailed explanations
@@ -26,6 +26,12 @@ WINDOW_HEIGHT = 720
 # Recommended range: 0.02 - 0.05
 TONGUE_OUT_THRESHOLD = 0.03
 
+# Finger-to-teeth detection threshold - adjust this value to change sensitivity
+# Higher value = less sensitive (requires finger closer to teeth)
+# Lower value = more sensitive (detects finger further from teeth)
+# Recommended range: 0.05 - 0.15
+FINGER_TO_TEETH_THRESHOLD = 0.08
+
 # ============================================================================
 # MEDIAPIPE INITIALIZATION
 # ============================================================================
@@ -37,6 +43,16 @@ face_mesh = mp_face_mesh.FaceMesh(
     min_detection_confidence=0.5,  # Confidence threshold for initial detection
     min_tracking_confidence=0.5,   # Confidence threshold for tracking
     max_num_faces=1                # We only need to track one face
+)
+
+# Initialize MediaPipe Hands
+# This creates a hand detection model that tracks 21 hand landmarks per hand
+mp_hands = mp.solutions.hands
+hands = mp_hands.Hands(
+    static_image_mode=False,       # Process video frames
+    max_num_hands=2,              # Maximum number of hands to detect
+    min_detection_confidence=0.5, # Confidence threshold for initial detection
+    min_tracking_confidence=0.5   # Confidence threshold for tracking
 )
 
 def is_tongue_out(face_landmarks):
@@ -83,6 +99,56 @@ def is_tongue_out(face_landmarks):
     # If mouth opening exceeds threshold, tongue is considered "out"
     return mouth_opening > TONGUE_OUT_THRESHOLD
 
+def is_finger_touching_teeth(face_landmarks, hand_landmarks):
+    """
+    Detect if finger is touching teeth by analyzing hand and face landmarks.
+    
+    This function uses MediaPipe Face Mesh landmarks to identify the mouth/teeth area
+    and MediaPipe Hands landmarks to track finger positions, then calculates the
+    distance between the finger tip and the mouth area.
+    
+    Key landmarks used:
+    - Face landmarks: Mouth area landmarks (13, 14, 0, 17)
+    - Hand landmarks: Index finger tip (8), middle finger tip (12), ring finger tip (16), pinky tip (20)
+    
+    Args:
+        face_landmarks: MediaPipe face landmarks object containing 468 3D points
+        hand_landmarks: MediaPipe hand landmarks object containing 21 3D points
+        
+    Returns:
+        bool: True if finger appears to be touching teeth area, False otherwise
+    """
+    
+    # Get mouth landmarks (normalized coordinates 0.0 to 1.0)
+    upper_lip = face_landmarks.landmark[13]  # Upper lip center point
+    lower_lip = face_landmarks.landmark[14]  # Lower lip center point
+    
+    # Calculate mouth center point
+    mouth_center_x = (upper_lip.x + lower_lip.x) / 2
+    mouth_center_y = (upper_lip.y + lower_lip.y) / 2
+    
+    # Get finger tip landmarks
+    finger_tips = [
+        hand_landmarks.landmark[8],   # Index finger tip
+        hand_landmarks.landmark[12],  # Middle finger tip
+        hand_landmarks.landmark[16],  # Ring finger tip
+        hand_landmarks.landmark[20]   # Pinky tip
+    ]
+    
+    # Check distance from each finger tip to mouth center
+    for finger_tip in finger_tips:
+        # Calculate Euclidean distance between finger tip and mouth center
+        distance = np.sqrt(
+            (finger_tip.x - mouth_center_x)**2 + 
+            (finger_tip.y - mouth_center_y)**2
+        )
+        
+        # If any finger is close enough to the mouth, consider it touching teeth
+        if distance < FINGER_TO_TEETH_THRESHOLD:
+            return True
+    
+    return False
+
 def main():
     """
     Main application loop.
@@ -100,14 +166,14 @@ def main():
     # ========================================================================
     
     print("=" * 60)
-    print("Tongue Detection Meme Display")
+    print("Finger-to-Teeth Detection Meme Display")
     print("=" * 60)
     
     # Check if required image files exist
     if not os.path.exists('apple.png'):
         print("\n[ERROR] apple.png not found!")
         print("Please add this image to the project directory.")
-        print("This image is displayed when tongue is NOT out.")
+        print("This image is displayed when finger is NOT touching teeth.")
         return
     
     if not os.path.exists('appletongue.png'):
@@ -116,12 +182,19 @@ def main():
         print("This image is displayed when tongue IS out.")
         return
     
+    if not os.path.exists('fingersmile.png'):
+        print("\n[ERROR] fingersmile.png not found!")
+        print("Please add this image to the project directory.")
+        print("This image is displayed when finger IS touching teeth.")
+        return
+    
     # Load images using OpenCV (images are loaded in BGR format)
     apple_img = cv2.imread('apple.png')
     appletongue_img = cv2.imread('appletongue.png')
+    fingersmile_img = cv2.imread('fingersmile.png')
     
     # Verify images loaded successfully
-    if apple_img is None or appletongue_img is None:
+    if apple_img is None or appletongue_img is None or fingersmile_img is None:
         print("\n[ERROR] Could not load meme images.")
         print("Please check that the files are valid PNG images.")
         return
@@ -132,6 +205,7 @@ def main():
     # This ensures consistent display regardless of original image size
     apple_img = cv2.resize(apple_img, (WINDOW_WIDTH, WINDOW_HEIGHT))
     appletongue_img = cv2.resize(appletongue_img, (WINDOW_WIDTH, WINDOW_HEIGHT))
+    fingersmile_img = cv2.resize(fingersmile_img, (WINDOW_WIDTH, WINDOW_HEIGHT))
     
     # ========================================================================
     # STEP 2: Initialize webcam
@@ -171,7 +245,8 @@ def main():
     print("[OK] Application started successfully!")
     print("=" * 60)
     print("\n[CAMERA] Windows opened")
-    print("[TONGUE] Stick your tongue out to change the meme!")
+    print("[TONGUE] Stick your tongue out to show appletongue.png!")
+    print("[FINGER] Touch your teeth with your finger to show fingersmile.png!")
     print("[QUIT] Press 'q' to quit\n")
     
     # Default state - start with normal apple image
@@ -201,38 +276,77 @@ def main():
         # OpenCV uses BGR color order, but MediaPipe expects RGB
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         
-        # Process the frame with MediaPipe Face Mesh
-        # This detects faces and returns 468 facial landmarks per face
-        results = face_mesh.process(rgb_frame)
+        # Process the frame with MediaPipe Face Mesh and Hands
+        # This detects faces and hands, returning landmarks for each
+        face_results = face_mesh.process(rgb_frame)
+        hand_results = hands.process(rgb_frame)
         
         # ====================================================================
-        # Detect tongue and select appropriate meme
+        # Detect tongue out and finger touching teeth, select appropriate meme
         # ====================================================================
         
-        if results.multi_face_landmarks:
-            # Face detected! Process landmarks
-            for face_landmarks in results.multi_face_landmarks:
-                # Check if tongue is out using our detection function
+        tongue_out = False
+        finger_touching_teeth = False
+        
+        if face_results.multi_face_landmarks:
+            # Face detected! Check for tongue
+            for face_landmarks in face_results.multi_face_landmarks:
                 if is_tongue_out(face_landmarks):
-                    # Tongue detected - show tongue meme
-                    current_meme = appletongue_img.copy()
-                    
-                    # Add visual indicator on camera feed (green text)
-                    cv2.putText(frame, "TONGUE OUT!", (10, 50), 
-                              cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 0), 3)
-                else:
-                    # No tongue - show normal meme
-                    current_meme = apple_img.copy()
-                    
-                    # Add status text (yellow text)
-                    cv2.putText(frame, "No tongue detected", (10, 50), 
-                              cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 255), 2)
+                    tongue_out = True
+                    break
+        
+        if face_results.multi_face_landmarks and hand_results.multi_hand_landmarks:
+            # Both face and hands detected! Check for finger touching teeth
+            for face_landmarks in face_results.multi_face_landmarks:
+                for hand_landmarks in hand_results.multi_hand_landmarks:
+                    if is_finger_touching_teeth(face_landmarks, hand_landmarks):
+                        finger_touching_teeth = True
+                        break
+                if finger_touching_teeth:
+                    break
+        
+        # Priority: Finger touching teeth > Tongue out > Normal
+        if finger_touching_teeth:
+            # Finger touching teeth detected - show fingersmile meme
+            current_meme = fingersmile_img.copy()
+            
+            # Add visual indicator on camera feed (green text)
+            cv2.putText(frame, "FINGER TOUCHING TEETH!", (10, 50), 
+                      cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
+        elif tongue_out:
+            # Tongue detected - show tongue meme
+            current_meme = appletongue_img.copy()
+            
+            # Add visual indicator on camera feed (green text)
+            cv2.putText(frame, "TONGUE OUT!", (10, 50), 
+                      cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 0), 3)
+        elif face_results.multi_face_landmarks and hand_results.multi_hand_landmarks:
+            # Face and hands detected but neither tongue nor finger touching teeth
+            current_meme = apple_img.copy()
+            
+            # Add status text (yellow text)
+            cv2.putText(frame, "No tongue or finger touching teeth", (10, 50), 
+                      cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+        elif face_results.multi_face_landmarks:
+            # Face detected but no hands
+            current_meme = apple_img.copy()
+            
+            # Add status text (orange text)
+            cv2.putText(frame, "No hands detected", (10, 50), 
+                      cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 165, 255), 2)
+        elif hand_results.multi_hand_landmarks:
+            # Hands detected but no face
+            current_meme = apple_img.copy()
+            
+            # Add status text (orange text)
+            cv2.putText(frame, "No face detected", (10, 50), 
+                      cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 165, 255), 2)
         else:
-            # No face detected in frame
+            # Neither face nor hands detected
             current_meme = apple_img.copy()
             
             # Add warning text (red text)
-            cv2.putText(frame, "No face detected", (10, 50), 
+            cv2.putText(frame, "No face or hands detected", (10, 50), 
                       cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
         
         # ====================================================================
@@ -265,11 +379,12 @@ def main():
     # Close all OpenCV windows
     cv2.destroyAllWindows()
     
-    # Close MediaPipe Face Mesh
+    # Close MediaPipe Face Mesh and Hands
     face_mesh.close()
+    hands.close()
     
     print("[OK] Application closed successfully.")
-    print("Thanks for using Tongue Detection Meme Display!\n")
+    print("Thanks for using Tongue & Finger Detection Meme Display!\n")
 
 if __name__ == "__main__":
     main()

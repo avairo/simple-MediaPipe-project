@@ -4,8 +4,8 @@ echo Starting Tongue Detection Meme Display...
 echo ============================================================
 echo.
 
-REM Check if Python 3.11 is available
-python3.11 --version >nul 2>&1
+REM Check if Python 3.11 is available using py launcher
+py -3.11 --version >nul 2>&1
 if %errorlevel% neq 0 (
     echo ERROR: Python 3.11 not found!
     echo Please install Python 3.11 or update this script to use your Python version.
@@ -14,8 +14,8 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-echo Python 3.11 detected: 
-python3.11 --version
+echo Python 3.11 detected:
+py -3.11 --version
 echo.
 
 REM Check if required files exist
@@ -45,9 +45,8 @@ echo Starting application...
 echo Press Ctrl+C to stop or 'q' in the application window to quit.
 echo.
 
-python3.11 main.py
+py -3.11 main.py
 
 echo.
 echo Application closed.
 pause
-
