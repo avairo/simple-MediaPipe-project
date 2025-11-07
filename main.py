@@ -3,8 +3,7 @@ Tongue & Finger Detection Meme Display
 A MediaPipe + OpenCV application that detects when your tongue is out
 or when you touch your teeth with your finger, displaying different meme images accordingly.
 
-Author: Your Name
-Tutorial: See TUTORIAL.md for detailed explanations
+Author: Aswin
 """
 
 import cv2
